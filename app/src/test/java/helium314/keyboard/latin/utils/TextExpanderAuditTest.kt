@@ -74,14 +74,42 @@ class TextExpanderAuditTest {
         assertEquals(listOf("adqz", "add"), kept.map { it.mWord })
     }
 
+    @Test fun `long clipboard text is inserted whole`() {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val text = (0 until 60_000 step 50).joinToString("") { it.toString().padStart(5, '0') + " ".padEnd(44, 'x') + "\n" }
+        clipboard.setPrimaryClip(ClipData.newPlainText("t", text))
+        assertEquals("before $text after", TextExpanderUtils.expand("before %clipboard% after", context))
+        assertEquals(text.trim(), TextExpanderUtils.expand("%clipboard:trim%", context))
+    }
+
+    @Test fun `all clipboard placeholders together stay within the limit`() {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val max = TextExpanderUtils.MAX_CLIPBOARD_LENGTH
+        val text = "a".repeat(max - 10)
+        clipboard.setPrimaryClip(ClipData.newPlainText("t", text))
+        assertEquals("$text-${"a".repeat(10)}-.", TextExpanderUtils.expand("%clipboard%-%clipboard%-%clipboard%.", context))
+        assertEquals("$text-${"a".repeat(10)}", TextExpanderUtils.expand("%clipboard_clean%-%clipboard_nocite%", context))
+        assertEquals("b".repeat(max), TextExpanderUtils.expand("%clipboard:replace(a,bb)%", context))
+        clipboard.setPrimaryClip(ClipData.newPlainText("t", "hi"))
+        assertEquals("hi hi hi", TextExpanderUtils.expand("%clipboard% %clipboard_clean% %clipboard%", context))
+    }
+
+    @Test fun `clean removes long runs of spaces`() {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val spaces = " ".repeat(TextExpanderUtils.MAX_CLIPBOARD_LENGTH / 2 - 10)
+        clipboard.setPrimaryClip(ClipData.newPlainText("t", "a$spaces.b [1] , c${spaces}d"))
+        assertEquals("a.b, c d", TextExpanderUtils.expand("%clipboard:clean%", context))
+    }
+
     @Test fun `long texts are not cut inside an emoji`() {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("t", "a".repeat(4999) + "😀b"))
-        assertEquals("a".repeat(4999), TextExpanderUtils.expand("%clipboard%", context))
-        clipboard.setPrimaryClip(ClipData.newPlainText("t", "a".repeat(4998) + "😀b"))
-        assertEquals("a".repeat(4998) + "😀", TextExpanderUtils.expand("%clipboard%", context))
-        clipboard.setPrimaryClip(ClipData.newPlainText("t", "a".repeat(4998) + "😀"))
-        assertEquals("a".repeat(4998) + "😀", TextExpanderUtils.expand("%clipboard%", context))
+        val max = TextExpanderUtils.MAX_CLIPBOARD_LENGTH
+        clipboard.setPrimaryClip(ClipData.newPlainText("t", "a".repeat(max - 1) + "😀b"))
+        assertEquals("a".repeat(max - 1), TextExpanderUtils.expand("%clipboard%", context))
+        clipboard.setPrimaryClip(ClipData.newPlainText("t", "a".repeat(max - 2) + "😀b"))
+        assertEquals("a".repeat(max - 2) + "😀", TextExpanderUtils.expand("%clipboard%", context))
+        clipboard.setPrimaryClip(ClipData.newPlainText("t", "a".repeat(max - 2) + "😀"))
+        assertEquals("a".repeat(max - 2) + "😀", TextExpanderUtils.expand("%clipboard%", context))
     }
 
     @Test

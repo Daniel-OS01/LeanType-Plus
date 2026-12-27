@@ -27,13 +27,15 @@ object TextExpanderUtils {
     /** order of the shortcut list in settings only, a UserDictSortOrder name */
     const val PREF_SORT_ORDER = "pref_text_expander_sort_order"
     const val REGEX_PREFIX = "__regex__:"
+    // The text is sent to the app in a single Binder call, which fails if it is larger than about 500 KB (2 bytes per char)
+    internal const val MAX_CLIPBOARD_LENGTH = 200_000
 
     // Pre-compiled regexes for performance
     private val CITATION_REGEX = Regex(
         """\[(?:\s*\d+(?:\s*[,;\-–—]\s*\d+)*\s*|\s*note\s*\d+\s*|\s*citation\s+needed\s*|\s*edit\s*|\s*source\s*)\]""",
         RegexOption.IGNORE_CASE
     )
-    private val SPACE_PUNCT_REGEX = Regex("""\s+([.,;:!?])""")
+    private val SPACE_PUNCT_REGEX = Regex("""(?<!\s)\s+([.,;:!?])""") // the lookbehind keeps long runs of spaces fast
     private val MULTI_SPACE_REGEX = Regex("""[^\S\r\n]{2,}""")
     private val NEWLINE_REGEX = Regex("""[\r\n]+""")
     private val WHITESPACE_REGEX = Regex("""\s+""")
@@ -48,6 +50,7 @@ object TextExpanderUtils {
     private val DATE_REGEX = Regex("%date(?::([a-zA-Z0-9_():, ./-]+))?%")
     private val TOMORROW_REGEX = Regex("%tomorrow(?::([a-zA-Z0-9_():, ./-]+))?%")
     private val CLIPBOARD_REGEX = Regex("%clipboard(?::([a-zA-Z0-9_():, -]+))?%")
+    private val CLIPBOARD_CLEAN_REGEX = Regex("%clipboard_(?:clean|nocite)%")
     private val BULLETS_REGEX = Regex("%bullets(?:_(\\d+))?%")
     private val LIST_REGEX = Regex("%list(?:_(\\d+))?%")
     private val SPACE_UNDERSCORE_DASH_REGEX = Regex("""[\s_-]+""")
@@ -430,7 +433,7 @@ object TextExpanderUtils {
 
     /** like take, but does not keep half of a surrogate pair (emoji) at the end */
     internal fun takeWholeCharacters(text: String, maxLength: Int): String {
-        val cutsPair = text.length > maxLength && Character.isSurrogatePair(text[maxLength - 1], text[maxLength])
+        val cutsPair = maxLength > 0 && text.length > maxLength && Character.isSurrogatePair(text[maxLength - 1], text[maxLength])
         return text.take(if (cutsPair) maxLength - 1 else maxLength)
     }
 
@@ -439,7 +442,7 @@ object TextExpanderUtils {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             if (clipboard?.hasPrimaryClip() == true) {
                 val rawText = clipboard.primaryClip?.getItemAt(0)?.text?.toString() ?: ""
-                takeWholeCharacters(rawText, 5000)
+                takeWholeCharacters(rawText, MAX_CLIPBOARD_LENGTH)
             } else ""
         } catch (_: Exception) {
             ""
@@ -571,10 +574,14 @@ object TextExpanderUtils {
         }
 
         // Clipboard text goes in last, so it isn't searched for placeholders
+        // All placeholders together share the limit, and modifiers can make the text longer
+        var remainingLength = MAX_CLIPBOARD_LENGTH
+        fun limitClipboard(text: String) = takeWholeCharacters(text, remainingLength).also { remainingLength -= it.length }
+
         // Resolve %clipboard_clean% / %clipboard_nocite% aliases
         if (result.contains("%clipboard_clean%") || result.contains("%clipboard_nocite%")) {
             val cleanClip = cleanCitations(getClipboardText(context))
-            result = result.replace("%clipboard_clean%", cleanClip).replace("%clipboard_nocite%", cleanClip)
+            result = CLIPBOARD_CLEAN_REGEX.replace(result) { limitClipboard(cleanClip) }
         }
 
         // Resolve %clipboard[:modifiers]%
@@ -582,7 +589,7 @@ object TextExpanderUtils {
             result = CLIPBOARD_REGEX.replace(result) { match ->
                 val mods = match.groups[1]?.value
                 val rawClip = getClipboardText(context)
-                if (mods != null) applyModifiers(rawClip, mods) else rawClip
+                limitClipboard(if (mods != null) applyModifiers(rawClip, mods) else rawClip)
             }
         }
 
