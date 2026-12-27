@@ -86,6 +86,15 @@ class SessionWordBoost private constructor(
         }
     }
 
+    /** Take back one recorded use of a word, e.g. because it was deleted right after typing. */
+    fun forgetOneUse(word: String) {
+        val normalized = WordTokenizer.normalizeForLookup(word)
+        val key = listOf(normalized, normalized.lowercase()).firstOrNull { entries.containsKey(it) } ?: return
+        val entry = entries[key] ?: return
+        if (entry.count > 1) entry.count-- else entries.remove(key)
+        dirty = true
+    }
+
     /**
      * Get the committed use count for a word.
      */
@@ -212,7 +221,7 @@ class SessionWordBoost private constructor(
     companion object {
         private const val TAG = "SessionWordBoost"
         private const val BOOST_FILENAME = "session_word_boost.dat"
-        private const val MAX_ENTRIES_DEFAULT = 200
+        private const val MAX_ENTRIES_DEFAULT = 2000 // also counts new words until they are learned, so it must outlast a few days
         private const val MILLIS_PER_DAY = 86_400_000L
         private const val MAX_AGE_DAYS = 30L
 

@@ -210,11 +210,17 @@ abstract class ExpandableBinaryDictionary(
 
     fun updateEntriesForWord(
         ngramContext: NgramContext,
-        word: String, isValidWord: Boolean, count: Int, timestamp: Int
+        word: String, isValidWord: Boolean, count: Int, timestamp: Int,
+        foreignContextWord: String? = null
     ) {
         updateDictionaryWithWriteLock(Runnable {
             val binaryDictionary = getBinaryDictionary() ?: return@Runnable
-            if (!binaryDictionary.updateEntriesForWordWithNgramContext(ngramContext, word, isValidWord, count, timestamp)) {
+            // in the same task, as the previous word must be there before the pair is stored
+            foreignContextWord?.let {
+                binaryDictionary.updateEntriesForWordWithNgramContext(NgramContext.EMPTY_PREV_WORDS_INFO, it, false, count, timestamp)
+            }
+            val storedContext = ngramContext.inStoredSpelling(mLocale ?: Locale.ROOT, binaryDictionary::isInDictionary)
+            if (!binaryDictionary.updateEntriesForWordWithNgramContext(storedContext, word, isValidWord, count, timestamp)) {
                 if (DEBUG) {
                     Log.e(TAG, "Cannot update counter. word: $word context: $ngramContext")
                 }

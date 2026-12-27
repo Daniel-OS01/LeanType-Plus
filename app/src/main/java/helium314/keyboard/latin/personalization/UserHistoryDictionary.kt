@@ -58,12 +58,13 @@ class UserHistoryDictionary internal constructor(
             ngramContext: NgramContext,
             word: String,
             isValid: Boolean,
-            timestamp: Int
+            timestamp: Int,
+            foreignContextWord: String? = null
         ) {
             if (word.length > BinaryDictionary.DICTIONARY_MAX_WORD_LENGTH) {
                 return
             }
-            userHistoryDictionary.updateEntriesForWord(ngramContext, word, isValid, 1, timestamp)
+            userHistoryDictionary.updateEntriesForWord(ngramContext, word, isValid, 1, timestamp, foreignContextWord)
         }
     }
 

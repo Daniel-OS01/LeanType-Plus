@@ -511,7 +511,35 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
         // We demote unrecognized words (frequency <= 0) by specifying them as "invalid".
         // We don't add words with 0-frequency (assuming they would be profanity etc.).
         val isValid = freqToUse > 0
-        UserHistoryDictionary.addToDictionary(userHistoryDictionary, ngramContext, wordToUse, isValid, timeStampInSeconds)
+        val foreignContextWord = foreignContextWord(ngramContext, dictionaryGroup, blockPotentiallyOffensive)
+        UserHistoryDictionary.addToDictionary(
+            userHistoryDictionary, ngramContext, wordToUse, isValid, timeStampInSeconds, foreignContextWord
+        )
+    }
+
+    /**
+     * The previous word, if it belongs to another language than [targetGroup]. Each language has its own history, and a
+     * word pair can only be stored where the previous word is, so it must be counted in the history of [targetGroup] too.
+     * Null for unknown words, they may be typos.
+     */
+    private fun foreignContextWord(
+        ngramContext: NgramContext, targetGroup: DictionaryGroup, blockPotentiallyOffensive: Boolean
+    ): String? {
+        if (dictionaryGroups.size < 2 || ngramContext.isBeginningOfSentenceContext) return null
+        val word = ngramContext.getNthPrevWord(1)?.toString()
+        if (word.isNullOrEmpty()) return null
+        val forms = listOf(word, word.lowercase(targetGroup.locale)).distinct()
+        if (forms.any { isValidWord(it, DICTIONARY_TYPES_EXCLUDING_HISTORY, targetGroup) }) return null
+        for (group in dictionaryGroups) {
+            if (group === targetGroup) continue
+            val known = forms.firstOrNull { form ->
+                isValidWord(form, DICTIONARY_TYPES_EXCLUDING_HISTORY, group) || (!group.isBlacklisted(form)
+                    && group.getSubDict(Dictionary.TYPE_USER_HISTORY)?.isInDictionary(form) == true)
+            } ?: continue
+            val isOffensive = group.getDict(Dictionary.TYPE_MAIN)?.getFrequency(known) == 0
+            return known.takeUnless { isOffensive && blockPotentiallyOffensive }
+        }
+        return null
     }
 
     private val DICTIONARY_TYPES_EXCLUDING_HISTORY = arrayOf(
@@ -611,13 +639,23 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
 
     override fun unlearnFromUserHistory(word: String, ngramContext: NgramContext, timeStampInSeconds: Long, eventType: Int) {
         // TODO: Decide whether or not to remove the word on EVENT_BACKSPACE.
+        // Removing a word from history also removes all its counts and the words learned after it. So this is only done
+        // for words that are not in any other dictionary, which may be typos. A real word keeps its history, including
+        // this one use, and only the session boost takes it back.
+        val isRealWord = dictionaryGroups.any { group ->
+            isValidWord(word, DICTIONARY_TYPES_EXCLUDING_HISTORY, group)
+                || isValidWord(word.lowercase(group.locale), DICTIONARY_TYPES_EXCLUDING_HISTORY, group)
+        }
         if (eventType != Constants.EVENT_BACKSPACE) {
-            for (group in dictionaryGroups) {
-                group.getSubDict(Dictionary.TYPE_USER_HISTORY)?.removeUnigramEntryDynamically(word)
+            if (!isRealWord) {
+                for (group in dictionaryGroups) {
+                    group.getSubDict(Dictionary.TYPE_USER_HISTORY)?.removeUnigramEntryDynamically(word)
+                }
             }
             clearSpellingCaches()
         }
-        sessionWordBoost?.removeWord(word)
+        if (isRealWord || eventType == Constants.EVENT_BACKSPACE) sessionWordBoost?.forgetOneUse(word)
+        else sessionWordBoost?.removeWord(word)
     }
 
     override fun getAllMainDictionaryWordsWithFrequency(): Map<String, Int> {

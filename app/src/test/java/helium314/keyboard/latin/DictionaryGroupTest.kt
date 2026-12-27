@@ -231,4 +231,42 @@ class DictionaryGroupTest {
         // frequency 0 is an offensive word
         assertNull(learn(mapOf("bad" to 0), "Bad", start))
     }
+
+    /** Learns [word] as English after [previous], with a second language, and returns the context word counted with it. */
+    private fun foreignContextWord(previous: String, english: Map<String, Int>, second: Map<String, Int>): String? {
+        val constructor = Class.forName("helium314.keyboard.latin.DictionaryGroup").declaredConstructors
+            .first { it.parameterCount == 4 }.apply { isAccessible = true }
+        var foreignContextWord: String? = null
+        fun group(locale: Locale, frequencies: Map<String, Int>): Any {
+            val mainDict = mock(Dictionary::class.java) { call ->
+                when (call.method.name) {
+                    "getFrequency" -> frequencies[call.arguments[0]] ?: Dictionary.NOT_A_PROBABILITY
+                    "isValidWord", "isInDictionary" -> (frequencies[call.arguments[0]] ?: -1) >= 0
+                    else -> RETURNS_DEFAULTS.answer(call)
+                }
+            }
+            val history = mock(ExpandableBinaryDictionary::class.java) { call ->
+                if (call.method.name == "updateEntriesForWord") foreignContextWord = call.arguments[5] as String?
+                RETURNS_DEFAULTS.answer(call)
+            }
+            return constructor.newInstance(locale, mainDict, mapOf(Dictionary.TYPE_USER_HISTORY to history), null)
+        }
+        val groups = listOf(group(Locale.ENGLISH, english), group(Locale("he"), second))
+        val facilitator = DictionaryFacilitatorImpl()
+        DictionaryFacilitatorImpl::class.java.getDeclaredField("dictionaryGroups").apply { isAccessible = true }.set(facilitator, groups)
+        DictionaryFacilitatorImpl::class.java.declaredMethods.first { it.name == "addWordToUserHistory" && it.parameterCount == 6 }
+            .apply { isAccessible = true }
+            .invoke(facilitator, groups[0], NgramContext(NgramContext.WordInfo(previous)), "review", false, 1, true)
+        return foreignContextWord
+    }
+
+    @Test
+    fun testPreviousWordOfAnotherLanguageIsCountedInTheSameHistory() {
+        val english = mapOf("review" to 150, "the" to 200)
+        val second = mapOf("\u05E2\u05D5\u05E9\u05D4" to 150, "rude" to 0)
+        assertEquals("\u05E2\u05D5\u05E9\u05D4", foreignContextWord("\u05E2\u05D5\u05E9\u05D4", english, second))
+        assertNull(foreignContextWord("the", english, second)) // same language, already counted
+        assertNull(foreignContextWord("teh", english, second)) // unknown, may be a typo
+        assertNull(foreignContextWord("rude", english, second)) // offensive words are not learned
+    }
 }
