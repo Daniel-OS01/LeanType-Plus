@@ -27,6 +27,8 @@ object TextExpanderUtils {
     /** order of the shortcut list in settings only, a UserDictSortOrder name */
     const val PREF_SORT_ORDER = "pref_text_expander_sort_order"
     const val REGEX_PREFIX = "__regex__:"
+    // The text is sent to the app in a single Binder call, which fails if it is larger than about 500 KB (2 bytes per char)
+    internal const val MAX_CLIPBOARD_LENGTH = 200_000
 
     // Pre-compiled regexes for performance
     private val CITATION_REGEX = Regex(
@@ -439,7 +441,7 @@ object TextExpanderUtils {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             if (clipboard?.hasPrimaryClip() == true) {
                 val rawText = clipboard.primaryClip?.getItemAt(0)?.text?.toString() ?: ""
-                takeWholeCharacters(rawText, 5000)
+                takeWholeCharacters(rawText, MAX_CLIPBOARD_LENGTH)
             } else ""
         } catch (_: Exception) {
             ""
