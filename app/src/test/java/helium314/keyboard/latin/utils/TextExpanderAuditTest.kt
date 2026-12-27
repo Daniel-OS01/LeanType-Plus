@@ -82,6 +82,25 @@ class TextExpanderAuditTest {
         assertEquals(text.trim(), TextExpanderUtils.expand("%clipboard:trim%", context))
     }
 
+    @Test fun `all clipboard placeholders together stay within the limit`() {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val max = TextExpanderUtils.MAX_CLIPBOARD_LENGTH
+        val text = "a".repeat(max - 10)
+        clipboard.setPrimaryClip(ClipData.newPlainText("t", text))
+        assertEquals("$text-${"a".repeat(10)}-.", TextExpanderUtils.expand("%clipboard%-%clipboard%-%clipboard%.", context))
+        assertEquals("$text-${"a".repeat(10)}", TextExpanderUtils.expand("%clipboard_clean%-%clipboard_nocite%", context))
+        assertEquals("b".repeat(max), TextExpanderUtils.expand("%clipboard:replace(a,bb)%", context))
+        clipboard.setPrimaryClip(ClipData.newPlainText("t", "hi"))
+        assertEquals("hi hi hi", TextExpanderUtils.expand("%clipboard% %clipboard_clean% %clipboard%", context))
+    }
+
+    @Test fun `clean removes long runs of spaces`() {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val spaces = " ".repeat(TextExpanderUtils.MAX_CLIPBOARD_LENGTH / 2 - 10)
+        clipboard.setPrimaryClip(ClipData.newPlainText("t", "a$spaces.b [1] , c${spaces}d"))
+        assertEquals("a.b, c d", TextExpanderUtils.expand("%clipboard:clean%", context))
+    }
+
     @Test fun `long texts are not cut inside an emoji`() {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val max = TextExpanderUtils.MAX_CLIPBOARD_LENGTH
