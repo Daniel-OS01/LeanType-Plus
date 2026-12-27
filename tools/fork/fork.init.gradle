@@ -1,0 +1,14 @@
+// Used by .github/workflows/fork-release.yml: ./gradlew -I tools/fork/fork.init.gradle -PforkRevision=2 assembleStandardRelease
+// Sets what differs in the APK of this fork without editing app/build.gradle.kts, where every upstream release changes lines:
+// its own application id (installs next to the official app), its own name, and a fourth version number.
+def forkRes = new File(initscript.sourceFile.parentFile, "res")
+
+gradle.beforeProject { project ->
+    project.pluginManager.withPlugin("com.android.application") {
+        project.android.buildTypes.named("release").configure {
+            applicationIdSuffix = ".dean"
+            versionNameSuffix = "." + project.providers.gradleProperty("forkRevision").get()
+        }
+        project.android.sourceSets.named("release").configure { res.srcDir(forkRes) }
+    }
+}
