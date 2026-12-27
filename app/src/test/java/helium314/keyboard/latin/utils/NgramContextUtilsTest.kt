@@ -129,4 +129,23 @@ class NgramContextUtilsTest {
         // If it is treated as a single word or split depends on configuration, but we want to ensure it completes successfully.
         assertTrue(ngramContext.prevWordCount > 0)
     }
+
+    @Test
+    fun testLeadingSymbolsAreNotPartOfTheContext() {
+        fun previousWord(text: String) = NgramContextUtils.getNgramContextFromNthPreviousWord(text, spacingAndPunctuations, 1)
+            .getNthPrevWord(1)
+        // the word is learned without the symbol, see WordComposer
+        assertEquals("name", previousWord("hey @name "))
+        assertEquals("command", previousWord("/command "))
+        assertEquals("tag", previousWord("#tag "))
+        assertEquals("word", previousWord("a (\"word "))
+        assertEquals("שלום", previousWord("(שלום "))
+        // unchanged: symbols inside a word, connectors, emojis
+        assertEquals("name@mail.com", previousWord("name@mail.com "))
+        assertEquals("don't", previousWord("I don't "))
+        assertEquals("\uD83D\uDE00", previousWord("hi \uD83D\uDE00 "))
+        // the words before are still found
+        val context = NgramContextUtils.getNgramContextFromNthPreviousWord("ask @name to", spacingAndPunctuations, 1)
+        assertEquals(listOf("to", "name", "ask"), (1..3).map { context.getNthPrevWord(it) })
+    }
 }

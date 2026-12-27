@@ -8,6 +8,7 @@ package helium314.keyboard.latin.utils
 
 import helium314.keyboard.latin.NgramContext
 import helium314.keyboard.latin.NgramContext.WordInfo
+import helium314.keyboard.latin.common.isEmoji
 import helium314.keyboard.latin.define.DecoderSpecificConstants
 import helium314.keyboard.latin.settings.SpacingAndPunctuations
 import java.util.regex.Pattern
@@ -97,7 +98,7 @@ object NgramContextUtils {
                 break
             }
 
-            list.add(WordInfo(focusedWord))
+            list.add(WordInfo(withoutLeadingSymbols(focusedWord, spacingAndPunctuations)))
         }
 
         return if (list.isEmpty()) {
@@ -106,4 +107,20 @@ object NgramContextUtils {
             NgramContext(*list.toTypedArray())
         }
     }
+
+    /** `@name`, `(word` and `/command` are learned without the symbol, so the context must not have it either. */
+    private fun withoutLeadingSymbols(word: String, spacingAndPunctuations: SpacingAndPunctuations): String {
+        if (isEmoji(word)) return word // some start with a symbol, like keycaps
+        val start = word.indexOfFirst { !isLeadingSymbol(it, spacingAndPunctuations) }
+        return if (start > 0) word.substring(start) else word
+    }
+
+    // not for emojis, they are learned like words
+    private fun isLeadingSymbol(char: Char, spacingAndPunctuations: SpacingAndPunctuations): Boolean =
+        !spacingAndPunctuations.isWordConnector(char.code) && (spacingAndPunctuations.isWordSeparator(char.code)
+            || when (Character.getType(char).toByte()) {
+                Character.OTHER_PUNCTUATION, Character.START_PUNCTUATION, Character.INITIAL_QUOTE_PUNCTUATION,
+                Character.FINAL_QUOTE_PUNCTUATION, Character.MODIFIER_SYMBOL, Character.CURRENCY_SYMBOL -> true
+                else -> false
+            })
 }

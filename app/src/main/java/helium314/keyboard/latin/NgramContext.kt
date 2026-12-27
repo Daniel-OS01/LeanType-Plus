@@ -11,6 +11,7 @@ import helium314.keyboard.latin.common.StringUtils
 import helium314.keyboard.latin.define.DecoderSpecificConstants
 import java.util.ArrayList
 import java.util.Arrays
+import java.util.Locale
 
 /**
  * Class to represent information of previous words. This class is used to add n-gram entries
@@ -54,6 +55,21 @@ class NgramContext {
             if (i == 0) wordInfo else mPrevWordsInfo[i - 1]
         }
         return NgramContext(mMaxPrevWordCount, *prevWordsInfo)
+    }
+
+    /**
+     * The typing history only stores a word pair if the previous word is stored in the same spelling, otherwise the
+     * pair is dropped silently. So use the lowercase form of previous words that are only stored in lowercase.
+     */
+    fun inStoredSpelling(locale: Locale, isStored: (String) -> Boolean): NgramContext {
+        val words = Array(mPrevWordsCount) { i ->
+            val info = mPrevWordsInfo[i]
+            val word = info.mWord?.toString()
+            if (info.mIsBeginningOfSentence || word.isNullOrEmpty()) return@Array info
+            val lowercase = word.lowercase(locale)
+            if (lowercase != word && !isStored(word) && isStored(lowercase)) WordInfo(lowercase) else info
+        }
+        return NgramContext(mMaxPrevWordCount, *words)
     }
 
     /**
