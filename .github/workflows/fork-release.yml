@@ -1,0 +1,290 @@
+name: Fork release
+# Merges every new stable release of LeanBitLab/LeanType into main, tests it, and releases a signed APK with the
+# changes of this fork. Also releases when a change of the app lands on main.
+# When something fails nothing is pushed or released, and an issue says what to do. Details: tools/fork/README.md
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  push:
+    branches: [ main ]
+    paths:
+      - 'app/**'
+      - '**.gradle.kts'
+      - 'gradle/**'
+      - 'gradle.properties'
+      - 'tools/fork/**'
+      - '.github/workflows/fork-release.yml'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Release even when nothing changed'
+        type: boolean
+        default: false
+      dry_run:
+        description: 'Only merge, test and build, no release'
+        type: boolean
+        default: false
+
+# one at a time: two runs would both want the same version number
+concurrency:
+  group: fork-release-${{ github.ref }}
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM: https://github.com/LeanBitLab/LeanType
+
+jobs:
+  plan:
+    if: github.repository_owner != 'LeanBitLab'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      reason: ${{ steps.plan.outputs.reason }}
+      upstream_tag: ${{ steps.plan.outputs.upstream_tag }}
+      main_sha: ${{ steps.plan.outputs.main_sha }}
+      merged_sha: ${{ steps.plan.outputs.merged_sha }}
+      revision: ${{ steps.plan.outputs.revision }}
+      tag: ${{ steps.plan.outputs.tag }}
+      previous_tag: ${{ steps.plan.outputs.previous_tag }}
+      signing: ${{ steps.signing.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch upstream
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream "$UPSTREAM"
+          git fetch --quiet --tags upstream main
+
+      - name: Plan and merge
+        id: plan
+        env:
+          FORCE: ${{ inputs.force && '--force' || '' }}
+          NOTES: notes.md
+        run: python3 tools/fork/test_release.py && python3 tools/fork/release.py plan $FORCE
+
+      # the merge is handed on as a file, main moves only after the tests passed and the APK is signed
+      - name: Save the merge
+        if: steps.plan.outputs.release == 'true'
+        env:
+          MAIN_SHA: ${{ steps.plan.outputs.main_sha }}
+        run: |
+          git tag fork-release-merged
+          if [ "$(git rev-parse HEAD)" = "$MAIN_SHA" ]; then
+            touch merged.bundle
+          else
+            git bundle create merged.bundle fork-release-merged "^$MAIN_SHA"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.release == 'true'
+        with:
+          name: merge
+          path: |
+            merged.bundle
+            notes.md
+
+      - name: Check that the signing key is set up
+        id: signing
+        env:
+          READY: ${{ secrets.FORK_KEYSTORE != '' && secrets.FORK_KEYSTORE_PASSWORD != '' && secrets.FORK_DEPLOY_KEY != '' }}
+        run: |
+          echo "ready=$READY" >> "$GITHUB_OUTPUT"
+          if [ "$READY" != true ]; then echo "::warning::Signing secrets are missing, see tools/fork/README.md. This run only tests and builds."; fi
+
+  # runs code of upstream and of all dependencies, so this job gets no secrets and no write access
+  build:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.plan.outputs.main_sha }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: merge
+          path: ${{ runner.temp }}
+
+      - name: Check out the merge
+        env:
+          MERGED_SHA: ${{ needs.plan.outputs.merged_sha }}
+        run: |
+          git remote add upstream "$UPSTREAM"
+          git fetch --quiet --tags upstream main
+          if [ -s "$RUNNER_TEMP/merged.bundle" ]; then git fetch --quiet "$RUNNER_TEMP/merged.bundle" fork-release-merged; fi
+          git checkout --quiet --detach "$MERGED_SHA"
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Run unit tests
+        run: |
+          chmod +x gradlew
+          TESTS=$(python3 tools/fork/release.py tests)
+          echo "$TESTS"
+          ./gradlew testStandardRunTestsUnitTest $TESTS
+
+      - name: Build
+        env:
+          REVISION: ${{ needs.plan.outputs.revision }}
+        run: |
+          ./gradlew -I tools/fork/fork.init.gradle -PforkRevision="$REVISION" assembleStandardRelease
+          mkdir "$RUNNER_TEMP/apk"
+          cp app/build/outputs/apk/standard/release/*.apk "$RUNNER_TEMP/apk/unsigned.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-apk
+          path: ${{ runner.temp }}/apk/unsigned.apk
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: reports
+          path: '*/build/reports'
+
+  release:
+    needs: [ plan, build ]
+    if: needs.plan.outputs.signing == 'true' && github.ref == 'refs/heads/main' && !inputs.dry_run
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write # to start again when main changed during the build
+    outputs:
+      published: ${{ steps.publish.outputs.done }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      PREVIOUS_TAG: ${{ needs.plan.outputs.previous_tag }}
+      MERGED_SHA: ${{ needs.plan.outputs.merged_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.plan.outputs.main_sha }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}
+
+      - name: Sign
+        env:
+          KEYSTORE: ${{ secrets.FORK_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.FORK_KEYSTORE_PASSWORD }}
+        run: |
+          TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/[0-9]* | grep -v -- - | sort -V | tail -1)
+          echo "TOOLS=$TOOLS" >> "$GITHUB_ENV"
+          APK="$RUNNER_TEMP/LeanType-Dean_${TAG#v}.apk"
+          echo "APK=$APK" >> "$GITHUB_ENV"
+          umask 077
+          base64 -d <<< "$KEYSTORE" > "$RUNNER_TEMP/fork.p12"
+          "$TOOLS/zipalign" -P 16 -f 4 "$RUNNER_TEMP/unsigned-apk/unsigned.apk" "$APK"
+          "$TOOLS/apksigner" sign --ks "$RUNNER_TEMP/fork.p12" --ks-type PKCS12 --ks-pass env:KEYSTORE_PASSWORD "$APK"
+          rm "$RUNNER_TEMP/fork.p12"
+
+      # Android refuses an update that is signed with another key or has another application id
+      - name: Check the APK
+        run: |
+          signer() { "$TOOLS/apksigner" verify --print-certs "$1" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u; }
+          "$TOOLS/zipalign" -c -P 16 4 "$APK"
+          BADGING=$("$TOOLS/aapt2" dump badging "$APK")
+          head -1 <<< "$BADGING"
+          grep -q "^package: name='com.leanbitlab.leantype.dean' .*versionName='${TAG#v}'" <<< "$BADGING"
+          NEW=$(signer "$APK")
+          echo "Signed by $NEW"
+          test -n "$NEW"
+          if [ -n "$PREVIOUS_TAG" ]; then
+            gh release download "$PREVIOUS_TAG" --pattern '*.apk' --dir "$RUNNER_TEMP/previous"
+            test "$NEW" = "$(signer "$RUNNER_TEMP"/previous/*.apk)" || { echo "::error::Signed with another key than $PREVIOUS_TAG"; exit 1; }
+          fi
+
+      # With a deploy key: the token of a workflow may not push commits that change workflow files, and upstream
+      # releases often do. The push starts another run, which finds nothing new.
+      - name: Push the merge to main
+        id: push
+        env:
+          DEPLOY_KEY: ${{ secrets.FORK_DEPLOY_KEY }}
+          MAIN_SHA: ${{ needs.plan.outputs.main_sha }}
+        run: |
+          if [ "$MERGED_SHA" != "$MAIN_SHA" ]; then
+            NOW=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
+            if [ "$NOW" != "$MAIN_SHA" ]; then
+              echo "::notice::main changed during the build, starting again with the new state"
+              gh workflow run fork-release.yml --ref main
+              exit 0
+            fi
+            git fetch --quiet "$RUNNER_TEMP/merge/merged.bundle" fork-release-merged
+            umask 077
+            printf '%s\n' "$DEPLOY_KEY" > "$RUNNER_TEMP/deploy_key"
+            mkdir -p ~/.ssh
+            gh api meta --jq '.ssh_keys[] | "github.com " + .' > ~/.ssh/known_hosts
+            GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/deploy_key -o IdentitiesOnly=yes" \
+              git push "git@github.com:$GH_REPO.git" "$MERGED_SHA:refs/heads/main"
+            rm "$RUNNER_TEMP/deploy_key"
+          fi
+          echo "done=true" >> "$GITHUB_OUTPUT"
+
+      # A tag made with the workflow token starts no other workflow, build-release-apk.yml would run on v* tags
+      - name: Release
+        id: publish
+        if: steps.push.outputs.done == 'true'
+        run: |
+          gh release create "$TAG" "$APK" --target "$MERGED_SHA" --latest --title "LeanType Dean ${TAG#v}" --notes-file "$RUNNER_TEMP/merge/notes.md"
+          echo "done=true" >> "$GITHUB_OUTPUT"
+
+  notify:
+    needs: [ plan, build, release ]
+    if: always() && needs.plan.result != 'skipped' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: Automatic LeanType release failed
+      FAILED: ${{ contains(needs.*.result, 'failure') }}
+      SOLVED: ${{ needs.release.outputs.published == 'true' || (needs.plan.result == 'success' && needs.plan.outputs.release != 'true') }}
+      REASON: ${{ needs.plan.outputs.reason }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      RESULTS: 'plan: ${{ needs.plan.result }}, build and tests: ${{ needs.build.result }}, release: ${{ needs.release.result }}'
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Open, update or close the issue
+        run: |
+          ISSUE=$(gh issue list --state open --search "in:title \"$TITLE\"" --json number,title --jq "[.[] | select(.title == \"$TITLE\")][0].number // empty")
+          if [ "$FAILED" = true ]; then
+            {
+              echo "@$GITHUB_REPOSITORY_OWNER No new version was released. The installed app keeps working."
+              echo
+              echo "${REASON:-A step failed ($RESULTS). The log has the details.}"
+              echo
+              echo "Log: $RUN"
+            } > body.md
+            if [ -z "$ISSUE" ]; then
+              gh issue create --title "$TITLE" --assignee "$GITHUB_REPOSITORY_OWNER" --body-file body.md
+            elif ! gh issue view "$ISSUE" --json body,comments --jq '.body, .comments[].body' | grep -qF "$(sed -n 3p body.md)"; then
+              gh issue comment "$ISSUE" --body-file body.md # only when the reason is a new one
+            fi
+          elif [ "$SOLVED" = true ] && [ -n "$ISSUE" ]; then
+            gh issue close "$ISSUE" --comment "Solved${TAG:+, $TAG is released}."
+          fi
