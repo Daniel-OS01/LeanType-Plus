@@ -192,7 +192,7 @@ jobs:
           KEYSTORE: ${{ secrets.FORK_KEYSTORE }}
           KEYSTORE_PASSWORD: ${{ secrets.FORK_KEYSTORE_PASSWORD }}
         run: |
-          TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/[0-9]* | grep -v -- - | sort -V | tail -1)
+          TOOLS="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | grep -xE '[0-9.]+' | sort -V | tail -1)"
           echo "TOOLS=$TOOLS" >> "$GITHUB_ENV"
           APK="$RUNNER_TEMP/LeanType-Dean_${TAG#v}.apk"
           echo "APK=$APK" >> "$GITHUB_ENV"
