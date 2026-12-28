@@ -35,8 +35,23 @@ bool LanguageModelDictContent::save(FILE *const file) const {
 bool LanguageModelDictContent::runGC(
         const TerminalPositionLookupTable::TerminalIdMap *const terminalIdMap,
         const LanguageModelDictContent *const originalContent) {
-    return runGCInner(terminalIdMap, originalContent->mTrieMap.getEntriesInRootLevel(),
-            0 /* nextLevelBitmapEntryIndex */);
+    if (!runGCInner(terminalIdMap, originalContent->mTrieMap.getEntriesInRootLevel(),
+            0 /* nextLevelBitmapEntryIndex */)) {
+        return false;
+    }
+    if (mHasHistoricalInfo) {
+        // The copy starts with empty global counters. Without this, the total used as the
+        // denominator of every unigram probability is 0 after each GC, and learned words are
+        // much stronger right after a GC than later in the same typing session.
+        for (const auto &entry : mTrieMap.getEntriesInRootLevel()) {
+            const ProbabilityEntry probabilityEntry =
+                    ProbabilityEntry::decode(entry.value(), mHasHistoricalInfo);
+            const int count = probabilityEntry.getHistoricalInfo()->getCount();
+            mGlobalCounters.addToTotalCount(count);
+            mGlobalCounters.updateMaxValueOfCounters(count);
+        }
+    }
+    return true;
 }
 
 const WordAttributes LanguageModelDictContent::getWordAttributes(const WordIdArrayView prevWordIds,
@@ -233,10 +248,13 @@ bool LanguageModelDictContent::updateAllEntriesOnInputWord(const WordIdArrayView
     const ProbabilityEntry originalUnigramProbabilityEntry = getProbabilityEntry(wordId);
     const ProbabilityEntry updatedUnigramProbabilityEntry = createUpdatedEntryFrom(
             originalUnigramProbabilityEntry, isValid, historicalInfo, headerPolicy);
-    if (!setProbabilityEntry(wordId, &updatedUnigramProbabilityEntry)) {
+    // Not setProbabilityEntry(): it adds the word's whole count to the total on every input,
+    // so the total grew much faster than the counts and every learned word lost strength
+    // while typing. The total grows by what this input added to the word.
+    if (!setNgramProbabilityEntry(WordIdArrayView(), wordId, &updatedUnigramProbabilityEntry)) {
         return false;
     }
-    mGlobalCounters.incrementTotalCount();
+    mGlobalCounters.addToTotalCount(historicalInfo.getCount());
     mGlobalCounters.updateMaxValueOfCounters(
             updatedUnigramProbabilityEntry.getHistoricalInfo()->getCount());
     for (size_t i = 0; i < prevWordIds.size(); ++i) {

@@ -21,7 +21,10 @@
 #include <array>
 #include <unordered_set>
 
+#include "dictionary/structure/v4/content/terminal_position_lookup_table.h"
+#include "dictionary/utils/entry_counters.h"
 #include "utils/int_array_view.h"
+#include "utils/time_keeper.h"
 
 namespace latinime {
 namespace {
@@ -114,6 +117,67 @@ TEST(LanguageModelDictContentTest, TestGetWordProbability) {
             &trigramProbabilityEntry);
     EXPECT_EQ(trigramProbability, languageModelDictContent.getWordAttributes(prevWordIds, wordId,
             false /* mustMatchAllPrevWords */, nullptr /* headerPolicy */).getProbability());
+}
+
+// The probability of a learned word is its count divided by the total count of all inputs. The two
+// tests below type one word once and another word many times, and expect the first word to keep
+// its probability: while the other word is typed, and after a GC.
+
+int getUnigramProbability(const LanguageModelDictContent &languageModelDictContent,
+        const int wordId) {
+    return languageModelDictContent.getWordAttributes(WordIdArrayView(), wordId,
+            false /* mustMatchAllPrevWords */, nullptr /* headerPolicy */).getProbability();
+}
+
+bool inputWord(LanguageModelDictContent *const languageModelDictContent, const int wordId,
+        MutableEntryCounters *const entryCounters) {
+    const HistoricalInfo historicalInfo(TimeKeeper::peekCurrentTime(), 0 /* level */,
+            1 /* count */);
+    return languageModelDictContent->updateAllEntriesOnInputWord(WordIdArrayView(), wordId,
+            true /* isValid */, historicalInfo, nullptr /* headerPolicy */, entryCounters);
+}
+
+TEST(LanguageModelDictContentTest, TestTotalCountGrowsByOnePerInput) {
+    TimeKeeper::setCurrentTime();
+    LanguageModelDictContent languageModelDictContent(true /* useHistoricalInfo */);
+    MutableEntryCounters entryCounters;
+    const int rareWordId = 1;
+    const int frequentWordId = 2;
+    EXPECT_TRUE(inputWord(&languageModelDictContent, rareWordId, &entryCounters));
+    const int probabilityBefore = getUnigramProbability(languageModelDictContent, rareWordId);
+    // 200 inputs of one word: its count is 200 and the total is 201, still below the assumed
+    // minimum of 8192. Adding the word's whole count on every input makes the total 20302.
+    const int inputCount = 200;
+    for (int i = 0; i < inputCount; ++i) {
+        EXPECT_TRUE(inputWord(&languageModelDictContent, frequentWordId, &entryCounters));
+    }
+    EXPECT_EQ(inputCount, languageModelDictContent.getProbabilityEntry(frequentWordId)
+            .getHistoricalInfo()->getCount());
+    EXPECT_EQ(probabilityBefore, getUnigramProbability(languageModelDictContent, rareWordId));
+}
+
+TEST(LanguageModelDictContentTest, TestGCKeepsTotalCount) {
+    TimeKeeper::setCurrentTime();
+    LanguageModelDictContent languageModelDictContent(true /* useHistoricalInfo */);
+    MutableEntryCounters entryCounters;
+    const int rareWordId = 1;
+    const int frequentWordId = 2;
+    EXPECT_TRUE(inputWord(&languageModelDictContent, rareWordId, &entryCounters));
+    // More inputs than the assumed minimum of 8192, so that the total decides the probability.
+    const int inputCount = 20000;
+    for (int i = 0; i < inputCount; ++i) {
+        EXPECT_TRUE(inputWord(&languageModelDictContent, frequentWordId, &entryCounters));
+    }
+    const int probabilityBefore = getUnigramProbability(languageModelDictContent, rareWordId);
+
+    TerminalPositionLookupTable::TerminalIdMap terminalIdMap;
+    terminalIdMap[rareWordId] = rareWordId;
+    terminalIdMap[frequentWordId] = frequentWordId;
+    LanguageModelDictContent contentAfterGC(true /* useHistoricalInfo */);
+    EXPECT_TRUE(contentAfterGC.runGC(&terminalIdMap, &languageModelDictContent));
+    EXPECT_EQ(inputCount,
+            contentAfterGC.getProbabilityEntry(frequentWordId).getHistoricalInfo()->getCount());
+    EXPECT_EQ(probabilityBefore, getUnigramProbability(contentAfterGC, rareWordId));
 }
 
 }  // namespace
