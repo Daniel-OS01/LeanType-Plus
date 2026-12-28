@@ -21,6 +21,30 @@
 
 שלושת הראשונים מוגדרים ב-`fork.init.gradle` וב-`res/`, בלי לגעת ב-`app/build.gradle.kts`, שמשתנה בכל גרסה של המקור.
 
+## מה שונה בהתנהגות
+
+שינויים של ה-fork בקוד האפליקציה. הרשימה המלאה של כל גרסה מופיעה בהערות ה-release.
+
+- **למידה של צמדי מילים** (#3): צמד נלמד גם אחרי `@שם`, אחרי מילה משפה אחרת ואחרי מילה באות גדולה. ביטול תיקון ומחיקת מילה כבר לא מוחקים את כל מה שנלמד איתה.
+- **Text expander** (#1): טקסט ארוך מהלוח נכנס בשלמותו.
+- **עוצמה יציבה של מילים שנלמדו** (#6, מגרסה 4.4.6.2): הסכום הכולל של היסטוריית ההקלדה נספר נכון. לפני כן מילה שנלמדה הייתה חזקה מאוד מיד אחרי GC ונחלשה תוך כדי הקלדה. הקוד ב-`app/src/main/jni`, עם שתי בדיקות ב-`tests/dictionary/structure/v4/content/language_model_dict_content_test.cpp`.
+- **תיקון מילים ארוכות משובשות** (#7, מגרסה 4.4.6.3): מילה לא מוכרת של 6 אותיות ומעלה מתוקנת גם מתחת לסף התיקון, כשההצעה הראשונה רחוקה מאוד מהשנייה (`ClearLead.kt`). מתג: Text correction, ואז Correct garbled long words, דלוק כברירת מחדל. מפתח ההגדרה: `auto_correct_clear_lead`.
+
+## בדיקה של שינוי לפני מיזוג
+
+ה-workflow של המקור לבדיקת PR (Test build) כבוי ב-fork, ולכן PR לא נבדק מעצמו. כדי לבדוק branch לפני המיזוג מריצים עליו את Fork release עם `force` ו-`dry_run`:
+
+```bash
+gh api -X POST repos/Daniel-OS01/LeanType-Plus/actions/workflows/fork-release.yml/dispatches \
+  -f ref=<branch> -F 'inputs[force]=true' -F 'inputs[dry_run]=true'
+```
+
+ההרצה מריצה את בדיקות היחידה (של המקור, ועוד כל בדיקה שה-branch מוסיף או משנה) ובונה APK. היא לא מפרסמת כלום: פרסום קורה רק מ-`main`.
+
+הבדיקות של הקוד ה-native (`app/src/main/jni/tests`) לא רצות באף workflow. מריצים אותן על Linux עם g++, למשל עם `scripts/native/native_test.sh` של ה-skill `leantype`.
+
+שינוי ב-README הזה לא מוציא גרסה. שינוי תחת `app/` כן.
+
 ## הגדרה חד-פעמית
 
 במחשב שבו `gh` מחובר לחשבון שמנהל את ה-fork:
