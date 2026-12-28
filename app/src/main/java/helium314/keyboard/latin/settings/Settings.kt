@@ -348,6 +348,7 @@ class Settings private constructor() : SharedPreferences.OnSharedPreferenceChang
         const val PREF_MORE_AUTO_CORRECTION = "more_auto_correction"
         const val PREF_AUTO_CORRECT_THRESHOLD = "auto_correct_threshold"
         const val PREF_AUTOCORRECT_SHORTCUTS = "autocorrect_shortcuts"
+        const val PREF_AUTO_CORRECT_CLEAR_LEAD = "auto_correct_clear_lead"
         const val PREF_BACKSPACE_REVERTS_AUTOCORRECT = "backspace_reverts_autocorrect"
         const val PREF_AUTO_CORRECT_WORDS_WITH_NUMBERS = "auto_correct_words_with_numbers"
         const val PREF_AUTO_CORRECT_INDICATOR_UNDERLINE = "auto_correct_indicator_underline"
