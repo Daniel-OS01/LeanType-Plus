@@ -360,6 +360,40 @@ class SuggestTest {
         assertEquals("word'", result.mWord)
     }
 
+    // scores of a real case: eight letters, three wrong keys, taps a quarter key off
+    @Test fun `garbled long word is corrected when the first suggestion is far ahead of the second`() {
+        val locale = Locale.forLanguageTag("he")
+        suggest.setAutoCorrectionThreshold(thresholdAggressive) // the helper's preference does not reach Suggest
+        fun isCorrected(second: Int, clearLead: Boolean, typed: String = "\u05e9\u05d4\u05e6\u05d7\u05d1\u05e8\u05e6\u05d7") = shouldBeAutoCorrected(
+            typed,
+            listOf(suggestion("\u05e9\u05d4\u05ea\u05d7\u05d1\u05e8\u05ea\u05d9", 75883, locale),
+                suggestion("\u05e9\u05d4\u05ea\u05d7\u05d1\u05d0\u05ea\u05d9", second, locale)),
+            null, null, locale, thresholdAggressive, clearLead = clearLead
+        ).last()
+        // normalized score 0.076 * (1 - 3/8) = 0.047 < 0.067, and 75883 is below scoreLimit / 4 for the relaxed threshold
+        assert(!isCorrected(-43751, clearLead = false))
+        assert(isCorrected(-43751, clearLead = true))
+        // the second suggestion is close: the decoder has two explanations
+        assert(!isCorrected(22396, clearLead = true))
+        // five letters are too short
+        assert(!isCorrected(-43751, clearLead = true, typed = "\u05e9\u05d4\u05e6\u05d7\u05d1"))
+    }
+
+    @Test fun `valid typed word is not replaced because another word is far ahead of a third`() {
+        val locale = Locale.ENGLISH
+        suggest.setAutoCorrectionThreshold(thresholdAggressive)
+        // the typed word is known but scores below scoreLimit, and only the other word is predicted for this context:
+        // the correction is allowed to be considered, and without the rule's check for an unknown typed word
+        // "information" would win
+        val result = shouldBeAutoCorrected(
+            "informed",
+            listOf(suggestion("informed", 500000, locale), suggestion("information", 75883, locale),
+                suggestion("informer", -43751, locale)),
+            suggestion("information", 200, locale), null, locale, thresholdAggressive, clearLead = true
+        )
+        assert(!result.last())
+    }
+
     @Test fun `misspelled word is corrected using relaxed threshold even with low score`() {
         val locale = Locale.ENGLISH
         // typed word: "recpa" (length 5) -> not in dictionary
@@ -622,9 +656,11 @@ class SuggestTest {
                               typedWordSuggestionForEmpty: SuggestedWordInfo?, // suggestion for actually typed word if typed word would be empty (null if none)
                               typingLocale: Locale, // used for checking whether suggestion locale is the same, relevant e.g. for English i -> I shortcut, but we want Polish i
                               autoCorrectThreshold: Float,
-                              areNeighborKeys: (Char, Char) -> Boolean = { _, _ -> false }
+                              areNeighborKeys: (Char, Char) -> Boolean = { _, _ -> false },
+                              clearLead: Boolean = false // off for the other tests, they check the threshold alone
     ): List<Boolean> {
         latinIME.prefs().edit { putFloat(Settings.PREF_AUTO_CORRECT_THRESHOLD, autoCorrectThreshold) }
+        latinIME.prefs().edit { putBoolean(Settings.PREF_AUTO_CORRECT_CLEAR_LEAD, clearLead) }
         // enable "more autocorrect" so we actually have autocorrect even though we don't set a compatible input type
         latinIME.prefs().edit { putBoolean(Settings.PREF_MORE_AUTO_CORRECTION, true) }
         currentTypingLocale = typingLocale
@@ -655,6 +691,7 @@ class SuggestTest {
             suggestionResults,
             firstOccurrenceOfTypedWordInSuggestions,
             typedWordFirstOccurrenceWordInfo,
+            secondSuggestionInContainer = suggestionsContainer.getOrNull(1),
             areNeighborKeys = areNeighborKeys
         ).toList()
     }

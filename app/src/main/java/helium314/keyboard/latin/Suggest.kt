@@ -156,7 +156,9 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
             suggestionResults,
             firstOccurrenceOfTypedWordInSuggestions,
             typedWordFirstOccurrenceWordInfo,
-            sureCorrection
+            sureCorrection,
+            // an emoji in the second place is no competing word, see [ClearLead]
+            suggestionsContainer.getOrNull(1)?.takeIf { !it.isEmoji }
         ) { first, second -> ShortWordGuard.areNeighborKeys(keyboard, first, second) }
          val typedWordInfo = SuggestedWordInfo(capitalizedTypedWord, "", SuggestedWordInfo.MAX_SCORE,
             SuggestedWordInfo.KIND_TYPED, typedWordFirstOccurrenceWordInfo?.mSourceDict ?: Dictionary.DICTIONARY_USER_TYPED,
@@ -302,6 +304,7 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
         firstOccurrenceOfTypedWordInSuggestions: Int,
         typedWordInfo: SuggestedWordInfo?,
         sureCorrection: Boolean = false,
+        secondSuggestionInContainer: SuggestedWordInfo? = null,
         areNeighborKeys: (Char, Char) -> Boolean = { _, _ -> false }
     ): Pair<Boolean, Boolean> {
         val consideredWord = typedWordString.dropLast(trailingSingleQuotesCount)
@@ -463,16 +466,21 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
                 val isTypedWordInDict = typedWordInfo != null
                 val minScore = if (isTypedWordInDict) (scoreLimit / 2) else (scoreLimit / 4)
                 val minLength = if (isTypedWordInDict) 6 else 3
+                // a long unknown word with one candidate far ahead of the next is corrected below the threshold,
+                // see [ClearLead]
+                val hasClearLead = !isTypedWordInDict && Settings.getValues().mAutoCorrectClearLead
+                    && firstSuggestion.isAppropriateForAutoCorrection
+                    && ClearLead.applies(consideredWord, firstSuggestion.mScore, secondSuggestionInContainer?.mScore)
                 if (consideredWord.length > minLength && firstSuggestion.mScore > minScore) {
                     val normalizedScore = BinaryDictionaryUtils.calcNormalizedScore(
                         consideredWord, firstSuggestion.mWord, firstSuggestion.mScore)
                     val adjustedThreshold = mAutoCorrectionThreshold *
                         (minLength.toFloat() / consideredWord.length.coerceAtMost(15))
-                    if (normalizedScore < adjustedThreshold) {
+                    if (normalizedScore < adjustedThreshold && !hasClearLead) {
                         return true to false
                     }
                     // Falls through with adjusted threshold — allow autocorrection
-                } else {
+                } else if (!hasClearLead) {
                     return true to false
                 }
             }

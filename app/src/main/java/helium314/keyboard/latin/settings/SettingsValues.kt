@@ -226,6 +226,7 @@ open class SettingsValues(
     val mAutoCorrectEnabled: Boolean
     val mAutoCorrectionThreshold: Float
     val mAutoCorrectShortcuts: Boolean
+    val mAutoCorrectClearLead: Boolean
     val mAutoCorrectWordsWithNumbers: Boolean
     val mRememberFloatingKeyboard: Boolean
     val mFloatingKeyboardLandscape: Boolean
@@ -366,6 +367,7 @@ open class SettingsValues(
         mAutoCorrectionThreshold = if (mAutoCorrectEnabled) prefs.getFloat(Settings.PREF_AUTO_CORRECT_THRESHOLD, Defaults.PREF_AUTO_CORRECT_THRESHOLD) else Float.MAX_VALUE
         mScoreLimitForAutocorrect = if (mAutoCorrectionThreshold < 0) 600000 else (if (mAutoCorrectionThreshold < 0.07f) 800000 else 950000)
         mAutoCorrectShortcuts = prefs.getBoolean(Settings.PREF_AUTOCORRECT_SHORTCUTS, Defaults.PREF_AUTOCORRECT_SHORTCUTS)
+        mAutoCorrectClearLead = prefs.getBoolean(Settings.PREF_AUTO_CORRECT_CLEAR_LEAD, Defaults.PREF_AUTO_CORRECT_CLEAR_LEAD)
         mAutoCorrectWordsWithNumbers = prefs.getBoolean(Settings.PREF_AUTO_CORRECT_WORDS_WITH_NUMBERS,
             Defaults.PREF_AUTO_CORRECT_WORDS_WITH_NUMBERS)
         mRememberFloatingKeyboard = prefs.getBoolean(Settings.PREF_REMEMBER_FLOATING_KEYBOARD, Defaults.PREF_REMEMBER_FLOATING_KEYBOARD)

@@ -63,6 +63,7 @@ fun TextCorrectionScreen(
             if (autocorrectEnabled) Settings.PREF_AUTO_CORRECT_THRESHOLD else null,
             if (autocorrectEnabled) Settings.PREF_MORE_AUTO_CORRECTION else null,
             if (autocorrectEnabled) Settings.PREF_AUTOCORRECT_SHORTCUTS else null,
+            if (autocorrectEnabled) Settings.PREF_AUTO_CORRECT_CLEAR_LEAD else null,
 
             // Capitalization
             R.string.auto_cap,
@@ -163,6 +164,11 @@ fun createCorrectionSettings(context: Context) = listOf(
         R.string.auto_correct_shortcuts, R.string.auto_correct_shortcuts_summary
     ) {
         SwitchPreference(it, Defaults.PREF_AUTOCORRECT_SHORTCUTS)
+    },
+    Setting(context, Settings.PREF_AUTO_CORRECT_CLEAR_LEAD,
+        R.string.auto_correct_clear_lead, R.string.auto_correct_clear_lead_summary
+    ) {
+        SwitchPreference(it, Defaults.PREF_AUTO_CORRECT_CLEAR_LEAD)
     },
     Setting(context, Settings.PREF_AUTO_CORRECT_THRESHOLD, R.string.auto_correction_confidence) { setting ->
         val items = listOf(
