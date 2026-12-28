@@ -157,7 +157,8 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
             firstOccurrenceOfTypedWordInSuggestions,
             typedWordFirstOccurrenceWordInfo,
             sureCorrection,
-            suggestionsContainer.getOrNull(1)
+            // an emoji in the second place is no competing word, see [ClearLead]
+            suggestionsContainer.getOrNull(1)?.takeIf { !it.isEmoji }
         ) { first, second -> ShortWordGuard.areNeighborKeys(keyboard, first, second) }
          val typedWordInfo = SuggestedWordInfo(capitalizedTypedWord, "", SuggestedWordInfo.MAX_SCORE,
             SuggestedWordInfo.KIND_TYPED, typedWordFirstOccurrenceWordInfo?.mSourceDict ?: Dictionary.DICTIONARY_USER_TYPED,

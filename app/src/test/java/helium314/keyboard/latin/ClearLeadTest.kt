@@ -8,8 +8,8 @@ import org.junit.Test
 class ClearLeadTest {
     @Test
     fun aLongWordWithOneCandidateFarAheadApplies() {
-        // scores of a nine letter word typed with three wrong keys: the wanted word first, the next one far behind
-        assertTrue(ClearLead.applies("abcdefghi", 75_883, -43_751))
+        // scores of an eight letter word typed with three wrong keys: the wanted word first, the next one far behind
+        assertTrue(ClearLead.applies("abcdefgh", 75_883, -43_751))
         assertTrue(ClearLead.applies("abcdef", 30_000, -50_000))
         assertTrue(ClearLead.applies("abcdef", Int.MAX_VALUE, Int.MIN_VALUE)) // no overflow
     }
